@@ -62,6 +62,12 @@ documented-only.
 - Pin the gateway's ruff lint rules to the previous default (`E4`, `E7`,
   `E9`, `F`) in `gateway/pyproject.toml`, so bumping `ruff` to 0.17 does
   not expand CI lint to its new rule groups.
+- **Breaking:** the gateway now requires Python 3.11 or later. Python 3.10
+  reached end of life on 2026-10-01 and no longer gets security fixes. On
+  3.10, `pip` / `pipx` keep installing the last release that supports it
+  (0.20.0); to move up, reinstall with a newer interpreter, e.g.
+  `pipx reinstall --python python3.12 stackchan-mcp`. The `tomli` dependency
+  is gone. Locked versions for Python 3.11+ are unchanged.
 
 ### Tools
 
