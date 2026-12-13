@@ -6,14 +6,10 @@ from collections.abc import Mapping
 import json
 import logging
 from pathlib import Path
+import tomllib
 from typing import Any
 
 import platformdirs
-
-try:
-    import tomllib
-except ModuleNotFoundError:  # pragma: no cover - exercised on Python 3.10.
-    import tomli as tomllib  # type: ignore[no-redef]
 
 logger = logging.getLogger(__name__)
 
