@@ -194,6 +194,17 @@ class ESP32Connection:
         return self._tools_discovered
 
     @property
+    def local_host(self) -> str | None:
+        """Gateway IP this device's WebSocket reached (None if unknown)."""
+        try:
+            addr = self._ws.local_address
+        except Exception:
+            return None
+        if isinstance(addr, (tuple, list)) and addr and isinstance(addr[0], str):
+            return addr[0]
+        return None
+
+    @property
     def avatar_render_sent(self) -> bool:
         return self._avatar_render_sent
 
@@ -325,11 +336,13 @@ class ESP32Connection:
             return {"ok": False, "checksum": checksum, "error": "not_connected"}
 
         future: asyncio.Future[dict[str, Any]] = asyncio.get_event_loop().create_future()
-        # Last-writer-wins on duplicate checksum: cancel the previous waiter
+        # Last-writer-wins on duplicate checksum: settle the previous waiter
         # so the same set being re-pushed doesn't strand callers.
         previous = self._avatar_set_waiters.pop(checksum, None)
         if previous is not None and not previous.done():
-            previous.cancel()
+            previous.set_result(
+                {"ok": False, "checksum": checksum, "error": "superseded"}
+            )
         self._avatar_set_waiters[checksum] = future
 
         msg = {
@@ -348,16 +361,10 @@ class ESP32Connection:
             self._avatar_set_waiters.pop(checksum, None)
             return {"ok": False, "checksum": checksum, "error": "device_timeout"}
         except asyncio.CancelledError:
-            # A duplicate checksum cancels the previous waiter future.
-            # Cancelling this task (disconnect, replacement, shutdown)
-            # must abort the transfer instead of continuing as "superseded".
-            current = self._avatar_set_waiters.get(checksum)
-            if current is future:
+            # This task was cancelled (disconnect, replacement, shutdown).
+            if self._avatar_set_waiters.get(checksum) is future:
                 self._avatar_set_waiters.pop(checksum, None)
-            task = asyncio.current_task()
-            if task is not None and task.cancelling():
-                raise
-            return {"ok": False, "checksum": checksum, "error": "superseded"}
+            raise
         except ConnectionError:
             self._avatar_set_waiters.pop(checksum, None)
             return {"ok": False, "checksum": checksum, "error": "disconnected"}

@@ -947,6 +947,26 @@ async def _dispatch_mcp_tool(
         )
         return [TextContent(type="text", text=json.dumps(result))]
 
+    if name == "upgrade_firmware":
+        firmware_path = arguments.get("firmware_path", "")
+        if not firmware_path or not isinstance(firmware_path, str):
+            return [
+                TextContent(
+                    type="text",
+                    text=json.dumps(
+                        {"ok": False, "error": "firmware_path is required"}
+                    ),
+                )
+            ]
+        try:
+            timeout = float(arguments.get("timeout", 180.0))
+        except (TypeError, ValueError):
+            timeout = 180.0
+        result = await gateway.upgrade_firmware(
+            firmware_path, timeout, device_id=device_id
+        )
+        return [TextContent(type="text", text=json.dumps(result))]
+
     if name == "stackchan_follow_pose_stream":
         return await _handle_follow_pose_stream(gateway, arguments)
 
@@ -1094,6 +1114,14 @@ async def _dispatch_mcp_tool(
         ),
         "get_off_timeout": (
             "self.screen.get_off_timeout",
+            {},
+        ),
+        "set_external_power_auto_off": (
+            "self.power.set_external_power_auto_off",
+            arguments,
+        ),
+        "get_external_power_auto_off": (
+            "self.power.get_external_power_auto_off",
             {},
         ),
         "set_charge_protection": (
@@ -1530,6 +1558,40 @@ def create_server(notify_config: NotifyConfig | None = None) -> StackChanServer:
                     "Get the persistent idle screen-off timeout in seconds. "
                     "0 means disabled; default: 300. "
                     "Requires firmware 1.17.0 or later."
+                ),
+                inputSchema={"type": "object", "properties": {}},
+            ),
+            Tool(
+                name="set_external_power_auto_off",
+                description=(
+                    "Persist and immediately apply whether the device also "
+                    "dims (60 s idle) and powers off (300 s idle) while on "
+                    "external power. Off by default: on external power it "
+                    "never does this automatically; on battery it always does. "
+                    "Requires firmware-v1.18.0 or later."
+                ),
+                inputSchema={
+                    "type": "object",
+                    "properties": {
+                        "enabled": {
+                            "type": "boolean",
+                            "description": (
+                                "True to dim and power off on idle even on "
+                                "external power; false to stay on while "
+                                "powered."
+                            ),
+                        },
+                    },
+                    "required": ["enabled"],
+                },
+            ),
+            Tool(
+                name="get_external_power_auto_off",
+                description=(
+                    "Get the persistent external_power_auto_off setting, "
+                    "whether the battery is discharging, and whether the "
+                    "idle dim/power-off timer is running. "
+                    "Requires firmware-v1.18.0 or later."
                 ),
                 inputSchema={"type": "object", "properties": {}},
             ),
@@ -3111,6 +3173,47 @@ def create_server(notify_config: NotifyConfig | None = None) -> StackChanServer:
                         },
                     },
                     "required": ["archive_path", "mode"],
+                },
+            ),
+            Tool(
+                name="upgrade_firmware",
+                description=(
+                    "Flash new firmware to the device over Wi-Fi (no USB). "
+                    "``firmware_path`` is a local app image on the gateway "
+                    "host (``build/xiaozhi.bin`` or the Release asset "
+                    "``xiaozhi.bin``; not merged-binary.bin). The gateway "
+                    "first checks it is an ESP32-S3 xiaozhi image for this "
+                    "board with a valid SHA-256 and that it fits the OTA "
+                    "slot, and refuses it otherwise without contacting the "
+                    "device. It then serves the file once from a random, "
+                    "short-lived URL on the capture port, asks the device "
+                    "to download and install it, waits for the reboot and "
+                    "reconnect, and confirms the running image. Returns "
+                    "ok / before / after (version, compile_time, "
+                    "elf_sha256, partition) / error. Takes about a minute."
+                ),
+                inputSchema={
+                    "type": "object",
+                    "properties": {
+                        "firmware_path": {
+                            "type": "string",
+                            "description": (
+                                "Filesystem path on the gateway host to "
+                                "xiaozhi.bin."
+                            ),
+                        },
+                        "timeout": {
+                            "type": "number",
+                            "description": (
+                                "Max seconds to wait for download, reboot "
+                                "and reconnect."
+                            ),
+                            "default": 180.0,
+                            "minimum": 60.0,
+                            "maximum": 600.0,
+                        },
+                    },
+                    "required": ["firmware_path"],
                 },
             ),
         ]

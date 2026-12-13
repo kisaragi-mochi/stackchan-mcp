@@ -822,10 +822,7 @@ async def test_autoload_from_non_default_device_targets_that_device(
     await asyncio.wait_for(task, timeout=1)
 
     assert fetches == ["device-b"]
-    assert calls == [
-        ("self.display.set_avatar", "device-b"),
-        ("self.display.set_blink", "device-b"),
-    ]
+    assert calls == [("self.display.set_blink", "device-b")]
     assert device_a.call_tool_calls == []
 
 
@@ -886,10 +883,7 @@ async def test_reconnect_during_autoload_does_not_finish_on_the_new_socket(
     await mgr._init_device(second, "device-a")  # type: ignore[arg-type]
     second_task = mgr._avatar_autoload_tasks["device-a"][1]
     await asyncio.wait_for(second_task, timeout=1)
-    assert calls == [
-        ("self.display.set_avatar", "device-a"),
-        ("self.display.set_blink", "device-a"),
-    ]
+    assert calls == [("self.display.set_blink", "device-a")]
 
 
 @pytest.mark.asyncio

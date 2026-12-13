@@ -591,6 +591,7 @@ async def test_autoload_blink_failure_does_not_raise(monkeypatch, tmp_path, capl
     gw.esp32 = BoomEsp32()  # type: ignore[assignment]
     caplog.set_level("WARNING")
     await gw._autoload_configured_avatar_set(None, "device-test")  # type: ignore[arg-type]
-    assert gw.esp32.calls == ["self.display.set_avatar", "self.display.set_blink"]
+    # No set_avatar: it would overwrite a face requested during the transfer.
+    assert gw.esp32.calls == ["self.display.set_blink"]
     assert "auto-enabling blink failed" in caplog.text
     assert "no device" in caplog.text
