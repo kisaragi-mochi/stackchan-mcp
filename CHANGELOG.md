@@ -32,6 +32,20 @@ documented-only.
 
 ### Gateway
 
+- Reload a configured avatar set on every ESP32 connect via
+  `STACKCHAN_AVATAR_SET_PATH` (optional `STACKCHAN_AVATAR_SET_MODE` /
+  `STACKCHAN_AVATAR_SET_TIMEOUT`). Custom faces live in PSRAM, so this
+  is what brings them back after a robot reboot without a manual
+  `load_avatar_set`. Mode is inferred only from an exact layered or
+  matrix file size; unknown sizes fail closed unless mode is set.
+  The transfer runs in the background: the built-in idle face and the
+  ready log are not held for the fetch timeout. After a successful load
+  the firmware repaints the current face from the new set, including a face
+  requested during the transfer. The task is cancelled
+  if that device disconnects, is replaced, or the gateway shuts down.
+  **Behavior change:** when an avatar set is configured, the same hook
+  re-enables autonomous blink on that device (firmware starts with blink
+  off). Blink is not forced on when `STACKCHAN_AVATAR_SET_PATH` is unset.
 - Add `upgrade_firmware(firmware_path)` to flash a local `xiaozhi.bin` over
   Wi-Fi without USB. Before contacting the device the gateway checks the
   image (ESP32-S3 app image, project `xiaozhi`, board name, appended
