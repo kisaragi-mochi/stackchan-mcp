@@ -44,7 +44,8 @@ _EPILOG = """\
 Environment variables:
   STACKCHAN_TOKEN          Bearer token shared with the ESP32 firmware.
   VISION_URL               Full public capture URL (e.g. Tailscale Funnel).
-  VISION_HOST              LAN IP of this machine, as seen from the ESP32.
+  VISION_HOST              Optional override for the capture host. By default
+                           the address each device connected to is used.
   VISION_TOKEN             Optional separate token for VISION_URL uploads.
   STACKCHAN_AUDIO_HOOK_URL Enables device-driven listen capture push.
                            When set, Opus audio from a wake-word /
@@ -582,7 +583,7 @@ def _run_preflight() -> int:
     else:
         print(
             "  VISION_URL          not set "
-            "(set VISION_HOST or VISION_URL for take_photo)"
+            "(auto: the address each device connects to)"
         )
 
     if os.getenv("VISION_TOKEN"):

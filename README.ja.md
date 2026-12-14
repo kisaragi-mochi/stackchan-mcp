@@ -298,14 +298,14 @@ stackchan-mcp
 Python に対して直接 `pip install` するのは避けてください (PEP 668)。
 
 [`gateway/README.md`](gateway/README.md#setup) に記載されている
-`STACKCHAN_TOKEN` / `VISION_HOST` 等の設定値は、環境変数・シェル・
+`STACKCHAN_TOKEN` 等の設定値は、環境変数・シェル・
 カレントディレクトリの `.env` ファイルのいずれからでも渡せます。
 
 #### オプション B: ソースから uv で起動 (コントリビュータ向け)
 
 ```bash
 cd gateway
-cp .env.example .env       # STACKCHAN_TOKEN / VISION_HOST を設定
+cp .env.example .env       # STACKCHAN_TOKEN を設定
 uv sync
 uv run python -m stackchan_mcp
 ```
@@ -334,8 +334,7 @@ callback 設定を [`docs/remote-access.md`](docs/remote-access.md) にまとめ
       "type": "stdio",
       "command": "stackchan-mcp",
       "env": {
-        "STACKCHAN_TOKEN": "your-secret-token-here",
-        "VISION_HOST": "your.host.lan.ip"
+        "STACKCHAN_TOKEN": "your-secret-token-here"
       }
     }
   }

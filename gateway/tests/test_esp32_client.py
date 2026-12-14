@@ -705,6 +705,26 @@ async def test_reconnect_auto_renders_idle_avatar_again():
 
 
 @pytest.mark.asyncio
+async def test_init_sends_the_per_connection_vision_url():
+    """initialize gets the URL resolved for this device, not the static one."""
+    connection = _InitDeviceConnection()
+    seen: list[str] = []
+
+    async def initialize(*, vision_url: str = "", vision_token: str = "") -> bool:
+        seen.append(vision_url)
+        return False
+
+    connection.initialize = initialize  # type: ignore[method-assign]
+    mgr = ESP32Manager()
+    mgr._vision_url = "http://127.0.0.1:8766/capture"
+    mgr.vision_url_for = lambda conn: (
+        "http://192.0.2.5:8766/capture" if conn is connection else "wrong"
+    )
+    await mgr._init_device(connection, "device-test")  # type: ignore[arg-type]
+    assert seen == ["http://192.0.2.5:8766/capture"]
+
+
+@pytest.mark.asyncio
 async def test_init_renders_idle_without_waiting_for_on_device_ready():
     """Idle face and ESP32 ready are not held for the avatar transfer."""
     connection = _InitDeviceConnection()

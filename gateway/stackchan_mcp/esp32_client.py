@@ -543,6 +543,8 @@ class ESP32Manager:
             str, tuple[ESP32Connection, asyncio.Task]
         ] = {}
         self._vision_url: str = ""
+        # Optional per-connection override for _vision_url.
+        self.vision_url_for: Callable[[ESP32Connection], str] | None = None
         self._vision_token: str = ""
         # Fallback audio-path locks used when no device is connected
         # (or a test fake lacks per-connection locks). Real devices use
@@ -1218,7 +1220,11 @@ class ESP32Manager:
     async def _init_device(self, connection: ESP32Connection, device_id: str) -> None:
         """Initialize MCP session with a newly connected device."""
         if await connection.initialize(
-            vision_url=self._vision_url,
+            vision_url=(
+                self.vision_url_for(connection)
+                if self.vision_url_for is not None
+                else self._vision_url
+            ),
             vision_token=self._vision_token,
         ):
             await connection.discover_tools()

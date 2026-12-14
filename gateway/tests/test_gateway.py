@@ -595,3 +595,37 @@ async def test_autoload_blink_failure_does_not_raise(monkeypatch, tmp_path, capl
     assert gw.esp32.calls == ["self.display.set_blink"]
     assert "auto-enabling blink failed" in caplog.text
     assert "no device" in caplog.text
+
+
+class _Conn:
+    def __init__(self, local_host):
+        self.local_host = local_host
+
+
+@pytest.mark.parametrize(
+    ("env", "local_host", "expected"),
+    [
+        ({}, "192.0.2.5", "http://192.0.2.5:8766"),
+        ({}, "2001:db8::5", "http://[2001:db8::5]:8766"),
+        # Came in through a local proxy / tunnel: nothing better to offer.
+        ({}, "127.0.0.1", "http://127.0.0.1:8766"),
+        ({}, None, "http://127.0.0.1:8766"),
+        # Explicit settings win over the connection address.
+        ({"VISION_HOST": "192.0.2.10"}, "192.0.2.5", "http://192.0.2.10:8766"),
+        (
+            {"VISION_URL": "https://stackchan.example.ts.net:8443/capture"},
+            "192.0.2.5",
+            "https://stackchan.example.ts.net:8443",
+        ),
+    ],
+)
+def test_device_urls_follow_the_connection_unless_configured(
+    monkeypatch, env, local_host, expected
+):
+    for name in ("VISION_URL", "VISION_HOST", "CAPTURE_PORT"):
+        monkeypatch.delenv(name, raising=False)
+    for name, value in env.items():
+        monkeypatch.setenv(name, value)
+    gw = Gateway()
+    assert gw.vision_url_for(_Conn(local_host)) == f"{expected}/capture"
+    assert gw.avatar_set_base_url(_Conn(local_host)) == expected

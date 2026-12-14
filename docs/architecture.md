@@ -74,8 +74,9 @@ The mapping lives in `gateway/stackchan_mcp/stdio_server.py`.
    directory, not a JPEG, or larger than 200 KB), the gateway degrades
    to the text-only receipt.
 
-The ESP32 needs to know the gateway's LAN IP to POST. Set `VISION_HOST` in
-`gateway/.env` to the LAN IP of the host running the gateway.
+The gateway tells the ESP32 where to POST. By default that is the gateway
+address the device already reached over its WebSocket; set `VISION_URL` or
+`VISION_HOST` in `gateway/.env` to override it.
 
 ## Auth
 
