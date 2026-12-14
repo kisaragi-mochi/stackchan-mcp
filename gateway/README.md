@@ -60,10 +60,11 @@ Edit `.env`:
   `https://stackchan.example.ts.net:8443/capture`
 - `VISION_TOKEN`: optional separate Bearer token for capture uploads; if empty,
   `STACKCHAN_TOKEN` is reused
-- `VISION_HOST`: LAN IP of this machine, as seen from the ESP32
-  (something like `192.168.x.y` on a typical home network — run `ifconfig`
-  or `ip addr` to find it). Required for `take_photo` when `VISION_URL` is not
-  set.
+- `VISION_HOST`: optional address of this machine, as seen from the ESP32.
+  With `VISION_URL` and `VISION_HOST` both unset, photos and avatar sets use
+  the gateway address the device already reached over its WebSocket. Set one
+  of them only when the capture port must be reached another way (a tunnel,
+  a reverse proxy, or NAT such as Docker bridge networking).
 - `STACKCHAN_AVATAR_SET_PATH`: optional local RGB565 file. Reloaded after
   every ESP32 hello so a PSRAM custom face comes back after reboot.
   The transfer does not delay the built-in idle face; the robot redraws
@@ -167,8 +168,7 @@ uv run pytest tests/ -v
         "stackchan_mcp"
       ],
       "env": {
-        "STACKCHAN_TOKEN": "your-secret-token-here",
-        "VISION_HOST": "your.host.lan.ip"
+        "STACKCHAN_TOKEN": "your-secret-token-here"
       }
     }
   }

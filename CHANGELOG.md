@@ -32,6 +32,12 @@ documented-only.
 
 ### Gateway
 
+- Photos (`take_photo`) and avatar sets (`load_avatar_set`,
+  `STACKCHAN_AVATAR_SET_PATH`) no longer need `VISION_HOST` on a LAN. With
+  `VISION_URL` and `VISION_HOST` both unset, the gateway gives each device the
+  address it already reached over its WebSocket, as `upgrade_firmware` does;
+  before, it fell back to `127.0.0.1`, which the device cannot reach. Either
+  variable still overrides this.
 - Reload a configured avatar set on every ESP32 connect via
   `STACKCHAN_AVATAR_SET_PATH` (optional `STACKCHAN_AVATAR_SET_MODE` /
   `STACKCHAN_AVATAR_SET_TIMEOUT`). Custom faces live in PSRAM, so this

@@ -143,27 +143,54 @@ class Gateway:
         """URL for ESP32 to POST captured photos to.
 
         VISION_URL can be set to a complete public capture URL for remote
-        access setups such as Tailscale Funnel. Otherwise VISION_HOST should
-        be the LAN IP of the host running this gateway, as seen from the ESP32
-        (e.g. something like 192.168.x.y on a typical home network). Falls
-        back to "127.0.0.1" with a warning if unset; in that case the ESP32
-        will not be able to reach the capture endpoint over the network.
+        access setups such as Tailscale Funnel. Otherwise VISION_HOST can
+        name the host running this gateway, as seen from the ESP32. When
+        both are unset this returns a loopback placeholder; connected
+        devices get a reachable address from :meth:`vision_url_for`.
         """
         explicit_url = os.getenv("VISION_URL")
         if explicit_url:
             return explicit_url
 
-        host = os.getenv("VISION_HOST")
-        if not host:
-            logger.warning(
-                "VISION_URL/VISION_HOST not set; defaulting to 127.0.0.1. "
-                "ESP32 will not reach the capture endpoint unless "
-                "VISION_HOST is set to this host's LAN IP or VISION_URL is "
-                "set to a full capture URL."
-            )
-            host = "127.0.0.1"
+        host = os.getenv("VISION_HOST") or "127.0.0.1"
         port = int(os.getenv("CAPTURE_PORT", "8766"))
         return f"http://{host}:{port}/capture"
+
+    @staticmethod
+    def _vision_configured() -> bool:
+        return bool(os.getenv("VISION_URL") or os.getenv("VISION_HOST"))
+
+    def _connection_base_url(self, connection: object) -> str | None:
+        """HTTP base URL on the address this device's WebSocket reached.
+
+        None when that address is unknown or loopback (the device came in
+        through a local proxy or tunnel).
+        """
+        host = getattr(connection, "local_host", None)
+        if not host or host.startswith("127.") or host == "::1":
+            return None
+        if ":" in host:
+            host = f"[{host}]"
+        port = int(os.getenv("CAPTURE_PORT", "8766"))
+        return f"http://{host}:{port}"
+
+    def vision_url_for(self, connection: object) -> str:
+        """Capture URL to hand to one connected device.
+
+        An explicit VISION_URL / VISION_HOST wins. Otherwise use the
+        gateway address the device already reached over its WebSocket.
+        """
+        if self._vision_configured():
+            return self.vision_url
+        base = self._connection_base_url(connection)
+        if base is not None:
+            return f"{base}/capture"
+        logger.warning(
+            "VISION_URL/VISION_HOST not set and the device is not connected "
+            "directly to this gateway; photos and avatar sets will not work. "
+            "Set VISION_URL to a capture URL the device can reach."
+        )
+        return self.vision_url
 
     @property
     def vision_token(self) -> str:
@@ -230,6 +257,7 @@ class Gateway:
     async def start(self, *, advertise_mdns: bool = True) -> None:
         """Start the ESP32 WebSocket server and HTTP capture server."""
         self.esp32.set_on_device_ready(self._autoload_configured_avatar_set)
+        self.esp32.vision_url_for = self.vision_url_for
         host = os.getenv("HOST", "0.0.0.0")
         ws_port = int(os.getenv("WS_PORT", os.getenv("PORT", "8765")))
         capture_port = int(os.getenv("CAPTURE_PORT", "8766"))
@@ -273,7 +301,8 @@ class Gateway:
         self._running = True
         logger.info(
             "Gateway started: WS on %s:%d, capture on %s:%d, vision_url=%s",
-            host, ws_port, host, capture_port, self.vision_url,
+            host, ws_port, host, capture_port,
+            self.vision_url if self._vision_configured() else "auto",
         )
 
     async def stop(self) -> None:
@@ -322,15 +351,14 @@ class Gateway:
 
     # ---- Phase 4.5 avatar (saiverse-stackchan-addon) ------------------
 
-    @property
-    def avatar_set_base_url(self) -> str:
+    def avatar_set_base_url(self, connection: object) -> str:
         """Base URL the device should hit for /avatar_set/{short_id}.
 
-        Reuses vision_url so the device reaches this gateway over the
-        same network path it already uses for camera POSTs (VISION_HOST
-        / VISION_URL). The trailing /capture component is stripped.
+        Reuses vision_url_for so the device reaches this gateway over the
+        same network path it already uses for camera POSTs. The trailing
+        /capture component is stripped.
         """
-        url = self.vision_url
+        url = self.vision_url_for(connection)
         if url.endswith("/capture"):
             return url[: -len("/capture")]
         return url
@@ -380,7 +408,8 @@ class Gateway:
         except ValueError as exc:
             return {"ok": False, "error": str(exc)}
 
-        url = f"{self.avatar_set_base_url}/avatar_set/{short_id}"
+        base_url = self.avatar_set_base_url(self.esp32.connection_for(device_id))
+        url = f"{base_url}/avatar_set/{short_id}"
         if device_id is None:
             result = await self.esp32.send_avatar_set_fetch(
                 url=url,
@@ -502,13 +531,9 @@ class Gateway:
         VISION_URL may point at a public relay (e.g. Tailscale Funnel)
         that the device's OTA client cannot download through.
         """
-        host = getattr(connection, "local_host", None)
-        if host and not host.startswith("127.") and host != "::1":
-            if ":" in host:
-                host = f"[{host}]"
-            port = int(os.getenv("CAPTURE_PORT", "8766"))
-            return f"http://{host}:{port}"
-        return self.avatar_set_base_url
+        return self._connection_base_url(connection) or self.avatar_set_base_url(
+            connection
+        )
 
     async def _device_system_info(self, device_id: str) -> dict | None:
         result, error = await self.esp32.call_tool(

@@ -379,7 +379,7 @@ inside an active venv works as well, and `python -m stackchan_mcp`
 inside that venv is equivalent to `stackchan-mcp`. Just avoid
 `pip install` against the system Python (PEP 668).
 
-The `STACKCHAN_TOKEN`, `VISION_HOST`, and other settings documented in
+`STACKCHAN_TOKEN` and the other settings documented in
 [`gateway/README.md`](gateway/README.md#setup) can be supplied via environment
 variables, the active shell, or a `.env` file in the working directory.
 
@@ -387,7 +387,7 @@ variables, the active shell, or a `.env` file in the working directory.
 
 ```bash
 cd gateway
-cp .env.example .env       # set STACKCHAN_TOKEN / VISION_HOST
+cp .env.example .env       # set STACKCHAN_TOKEN
 uv sync
 uv run python -m stackchan_mcp
 ```
@@ -417,8 +417,7 @@ If you installed via `pip install stackchan-mcp`:
       "type": "stdio",
       "command": "stackchan-mcp",
       "env": {
-        "STACKCHAN_TOKEN": "your-secret-token-here",
-        "VISION_HOST": "your.host.lan.ip"
+        "STACKCHAN_TOKEN": "your-secret-token-here"
       }
     }
   }

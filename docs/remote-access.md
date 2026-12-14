@@ -87,8 +87,8 @@ VISION_TOKEN=
 `VISION_URL` is the full URL sent to the ESP32 for `take_photo` uploads. Use it
 for remote tunnel setups. `VISION_TOKEN` is sent to the ESP32 as the capture
 upload bearer token; if it is empty, the gateway reuses `STACKCHAN_TOKEN`.
-`VISION_HOST` remains useful for LAN-only setups where the capture URL is
-`http://<lan-ip>:8766/capture`.
+LAN-only setups can leave both `VISION_URL` and `VISION_HOST` empty: the gateway
+then uses the address the device already reached over its WebSocket.
 
 Start the gateway:
 
