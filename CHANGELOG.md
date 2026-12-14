@@ -30,6 +30,8 @@ documented-only.
 
 ## [Unreleased]
 
+## [0.21.0] - 2026-12-14
+
 ### Gateway
 
 - Photos (`take_photo`) and avatar sets (`load_avatar_set`,
@@ -79,6 +81,14 @@ documented-only.
 
 - `firmware/scripts/Image_Converter`: Pillow 11.3.0 -> 13.0.0 (security
   advisories). The converter already uses `Image.Resampling.LANCZOS`.
+
+### Compatibility and known limitations
+
+- Recommended pairing: gateway **0.21.0** with firmware **1.18.0**. There is no
+  new firmware in this release.
+- A matrix avatar set is 3.4 MB. On a slow Wi-Fi path the transfer can exceed
+  the timeout, and until it ends, face changes are held back and other device
+  calls may time out. The built-in face stays in that case.
 
 ## [0.20.0] - 2026-10-23
 
@@ -2125,7 +2135,8 @@ uv tool install stackchan-mcp
   alias, so the previous floating pin no longer resolved. ([#47])
 
 
-[Unreleased]: https://github.com/kisaragi-mochi/stackchan-mcp/compare/v0.20.0...HEAD
+[Unreleased]: https://github.com/kisaragi-mochi/stackchan-mcp/compare/v0.21.0...HEAD
+[0.21.0]: https://github.com/kisaragi-mochi/stackchan-mcp/compare/v0.20.0...v0.21.0
 [0.20.0]: https://github.com/kisaragi-mochi/stackchan-mcp/compare/v0.19.0...v0.20.0
 [firmware-v1.18.0]: https://github.com/kisaragi-mochi/stackchan-mcp/compare/firmware-v1.17.0...firmware-v1.18.0
 [0.19.0]: https://github.com/kisaragi-mochi/stackchan-mcp/compare/v0.18.0...v0.19.0
