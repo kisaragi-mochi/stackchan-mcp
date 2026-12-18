@@ -1,12 +1,16 @@
 import asyncio
 import json
 import math
+from contextlib import asynccontextmanager
+from types import SimpleNamespace
 from typing import Any
+from unittest.mock import Mock
 
 import pytest
 import pytest_asyncio
 
 from stackchan_mcp import follow_pose_stream as fps
+from stackchan_mcp.esp32_client import ESP32Connection, ESP32Manager
 from stackchan_mcp.follow_pose_stream import (
     FollowPoseStream,
     FollowPoseStreamConfig,
@@ -1129,3 +1133,110 @@ async def test_stop_when_not_running() -> None:
 
 def test_get_follow_status_when_not_running() -> None:
     assert fps.get_follow_status() == {"running": False}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("interruption", ["silent", "filtered", "disconnected"])
+async def test_consume_tracks_manager_session(interruption: str) -> None:
+    manager = ESP32Manager()
+    first = ESP32Connection(Mock(), "sess-1")
+    manager._register_connection(first, "robot")
+    device = _FakeESP32()
+    manager.call_tool = device.call_tool
+    device.set_reply(_GET_HEAD_ANGLES, _wrap_get_head_angles(60, 70))
+    cfg = FollowPoseStreamConfig(
+        url=_url(), source_filter="camera", frame_filter="head", max_step_deg=5
+    )
+    follower = FollowPoseStream(SimpleNamespace(esp32=manager), cfg)
+    follower._wifi_ps_apply_result = {"ok": True}
+    frame = {"source": "camera", "frame": "head", "yaw": 90, "pitch": 40}
+
+    async def send(**overrides: str) -> None:
+        follower._last_sent_at = None  # Each frame passes the downsample gate.
+        await follower._consume(_FakeWebSocket([json.dumps({**frame, **overrides})]))
+
+    await send()
+    await send()
+    assert [method for method, _ in device.calls] == [
+        _GET_HEAD_ANGLES, _SET_HEAD_ANGLES, _SET_HEAD_ANGLES
+    ]
+    device.calls.clear()
+    if interruption == "filtered":
+        await send(source="other")
+    elif interruption == "disconnected":
+        first.disconnect()
+        device.set_reply(_GET_HEAD_ANGLES, None, {"message": "No ESP32 device connected"})
+        await send()
+        assert device.calls == [(_GET_HEAD_ANGLES, {})]
+        assert not follower._initial_pose_seeded
+        assert not follower._wifi_ps_apply_result["ok"]
+        device.calls.clear()
+
+    manager._register_connection(ESP32Connection(Mock(), "sess-2"), "robot")
+    device.set_reply(_GET_HEAD_ANGLES, _wrap_get_head_angles(0, 45))
+    if interruption == "filtered":
+        await send(frame="other")
+    assert device.calls == []
+    await send()
+    assert device.calls == [
+        (_GET_HEAD_ANGLES, {}),
+        (_WIFI_SET_POWER_SAVE, {"mode": "none"}),
+        (_SET_HEAD_ANGLES, {"yaw": 5, "pitch": 50, "speed_dps": 240}),
+    ]
+
+
+@pytest.mark.asyncio
+async def test_session_change_without_seed_retries_wifi_at_send_rate() -> None:
+    gateway = _FakeGateway()
+    session = "sess-1"
+    follower = FollowPoseStream(
+        gateway,
+        FollowPoseStreamConfig(url=_url(), seed_from_device=False, downsample_hz=1),
+        session_id_provider=lambda: session,
+    )
+    follower._wifi_ps_apply_result = {"ok": True}
+    session = "sess-2"
+    gateway.esp32.set_reply(_WIFI_SET_POWER_SAVE, {"ok": False})
+    frame = json.dumps({"yaw": 0, "pitch": 0})
+    await follower._consume(_FakeWebSocket([frame, frame]))
+    follower._last_sent_at = None
+    gateway.esp32.set_reply(_WIFI_SET_POWER_SAVE, {"ok": True})
+    await follower._consume(_FakeWebSocket([frame]))
+    assert gateway.esp32.calls == [
+        (_WIFI_SET_POWER_SAVE, {"mode": "none"}),
+        (_SET_HEAD_ANGLES, {"yaw": 0, "pitch": 45, "speed_dps": 240}),
+    ] * 2
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("seed", [True, False])
+async def test_run_restores_session_after_start(monkeypatch: pytest.MonkeyPatch, seed: bool) -> None:
+    gateway = _FakeGateway()
+    session = "sess-1"
+    follower = FollowPoseStream(
+        gateway,
+        FollowPoseStreamConfig(url=_url(), seed_from_device=seed),
+        session_id_provider=lambda: session,
+    )
+    gateway.esp32.set_reply(_GET_HEAD_ANGLES, _wrap_get_head_angles(0, 45))
+    if seed:
+        _mark_seeded(follower)
+
+    @asynccontextmanager
+    async def connect(url: str):
+        nonlocal session
+        session = "sess-2"
+        yield _FakeWebSocket([])
+        follower._stop_event.set()
+
+    monkeypatch.setattr(fps.websockets, "connect", connect)
+    await follower.start()
+    try:
+        await asyncio.wait_for(follower._task, timeout=1)
+        wifi = (_WIFI_SET_POWER_SAVE, {"mode": "none"})
+        expected = [wifi]
+        if seed:
+            expected.append((_GET_HEAD_ANGLES, {}))
+        assert gateway.esp32.calls == [*expected, wifi]
+    finally:
+        await follower.stop()
