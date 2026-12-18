@@ -30,6 +30,12 @@ documented-only.
 
 ## [Unreleased]
 
+### Gateway
+
+- Fixed `stackchan_follow_pose_stream` after silent ESP32 reconnects. The
+  stream now reads the live head angles when seeding is enabled and disables
+  WiFi power saving again before resuming movement (#307).
+
 ## [0.21.0] - 2026-12-14
 
 ### Gateway

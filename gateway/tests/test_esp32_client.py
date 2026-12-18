@@ -5,6 +5,7 @@ import gc
 import json
 import logging
 from types import SimpleNamespace
+from unittest.mock import Mock
 
 import pytest
 import pytest_asyncio
@@ -1738,3 +1739,34 @@ async def test_device_driven_listen_cleanup_on_disconnect(manager_with_hook):
     assert not is_recording(), "recording slot was leaked across connections"
     # No push should have fired for the aborted capture.
     assert calls == []
+
+
+def test_active_session_id_tracks_connections_and_default_routing() -> None:
+    manager = ESP32Manager()
+    assert manager.active_session_id is None
+    assert manager.session_id_for("missing") is None
+
+    first = ESP32Connection(Mock(), "sess-1")
+    manager._register_connection(first, "a")
+    assert manager.active_session_id == "sess-1"
+    first.disconnect()
+    assert manager.active_session_id is None
+    assert manager.session_id_for("a") is None
+
+    manager._register_connection(ESP32Connection(Mock(), "sess-2"), "a")
+    assert manager.active_session_id == "sess-2"
+    manager._register_connection(ESP32Connection(Mock(), "sess-3"), "a")
+    assert manager.active_session_id == "sess-3"
+    other = ESP32Connection(Mock(), "sess-4")
+    manager._register_connection(other, "b")
+    assert manager.session_id_for("b") == "sess-4"
+    assert manager.active_session_id == "sess-3"
+    manager.set_default_device("b")
+    assert manager.active_session_id == "sess-4"
+    assert manager.session_id_for("a") == "sess-3"
+
+    manager._connection = None
+    assert manager.active_session_id == "sess-4"
+    other.disconnect()
+    assert manager.active_session_id == "sess-3"
+    assert manager.session_id_for("b") is None

@@ -702,33 +702,14 @@ class ESP32Manager:
         ``device_id is None`` → default destination (backward compatible).
         Unknown / disconnected ids return an error dict, never raise.
         """
-        if device_id is not None:
-            conn = self._connections.get(device_id)
-            if conn is None or not conn.connected:
-                return None, {
-                    "code": -32000,
-                    "message": f"Unknown or disconnected device_id: {device_id}",
-                }
-            if not conn.initialized:
-                return None, {"code": -32000, "message": "ESP32 not initialized"}
-            return conn, None
-
-        conn = self._connection
-        if conn is None or not conn.connected:
-            # Registry may have devices even if _connection was cleared
-            # by a legacy assignment; try default id / first live one.
-            if self._default_device_id:
-                conn = self._connections.get(self._default_device_id)
-            if conn is None or not conn.connected:
-                for candidate in self._connections.values():
-                    if candidate.connected:
-                        conn = candidate
-                        break
-            if conn is None or not conn.connected:
-                return None, {
-                    "code": -32000,
-                    "message": "No ESP32 device connected",
-                }
+        conn = self._active_connection(device_id)
+        if conn is None:
+            message = (
+                "No ESP32 device connected"
+                if device_id is None
+                else f"Unknown or disconnected device_id: {device_id}"
+            )
+            return None, {"code": -32000, "message": message}
         if not conn.initialized:
             return None, {"code": -32000, "message": "ESP32 not initialized"}
         return conn, None
@@ -798,6 +779,27 @@ class ESP32Manager:
             return self._connection
         conn = self._connections.get(device_id)
         return conn if conn is not None and conn.connected else None
+
+    def _active_connection(self, device_id: str | None) -> ESP32Connection | None:
+        """Select the tool target, even during initialization."""
+        if device_id is not None:
+            return self.connection_for(device_id)
+        if self._connection is not None and self._connection.connected:
+            return self._connection
+        if self._default_device_id is not None:
+            conn = self.connection_for(self._default_device_id)
+            if conn is not None:
+                return conn
+        return next((c for c in self._connections.values() if c.connected), None)
+
+    def session_id_for(self, device_id: str | None = None) -> str | None:
+        """Return the live WebSocket session for the requested or default device."""
+        conn = self._active_connection(device_id)
+        return conn.session_id if conn is not None else None
+
+    @property
+    def active_session_id(self) -> str | None:
+        return self.session_id_for()
 
     def tts_lock_for(self, device_id: str | None = None) -> asyncio.Lock:
         """Return the TTS lock for ``device_id`` (default device when None).

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from collections import deque
+from collections.abc import Callable
 from dataclasses import dataclass
 import json
 import math
@@ -111,8 +112,16 @@ def step_clamp(target: float, last: float, max_step_deg: float) -> float:
 
 
 class FollowPoseStream:
-    def __init__(self, gateway: Any, cfg: FollowPoseStreamConfig) -> None:
+    def __init__(
+        self,
+        gateway: Any,
+        cfg: FollowPoseStreamConfig,
+        *,
+        session_id_provider: Callable[[], str | None] | None = None,
+    ) -> None:
         self._gateway = gateway
+        self._session_id_provider = session_id_provider
+        self._device_session_id: str | None = self._current_device_session_id()
         self._cfg = cfg
         self._stop_event = asyncio.Event()
         self._task: asyncio.Task[None] | None = None
@@ -167,9 +176,15 @@ class FollowPoseStream:
         self._stop_event.clear()
         self._connect_state = "init"
         self._wifi_ps_previous = None
+        # Attribute successful calls to the session that initiated them.
+        session_before = self._current_device_session_id()
         self._wifi_ps_apply_result = await acquire_wifi_power_save(
             self._gateway.esp32
         )
+        if isinstance(self._wifi_ps_apply_result, dict) and self._wifi_ps_apply_result.get("ok"):
+            self._device_session_id = session_before or self._current_device_session_id()
+        else:
+            self._device_session_id = None
         self._record_wifi_ps_previous(self._wifi_ps_apply_result)
         self._task = asyncio.create_task(
             self._run(),
@@ -201,6 +216,24 @@ class FollowPoseStream:
         previous = result.get("previous")
         if isinstance(previous, str) and previous and previous != "unknown":
             self._wifi_ps_previous = previous
+
+    def _current_device_session_id(self) -> str | None:
+        session = (
+            self._session_id_provider()
+            if self._session_id_provider is not None
+            else getattr(getattr(self._gateway, "esp32", None), "active_session_id", None)
+        )
+        return session if isinstance(session, str) and session else None
+
+    def _sync_device_session(self) -> bool:
+        current = self._current_device_session_id()
+        if current == self._device_session_id:
+            return False
+        had_session = self._device_session_id is not None
+        self._device_session_id = current
+        if had_session:
+            self._invalidate_device_state()
+        return had_session
 
     def _invalidate_device_state(self) -> None:
         """F6: forget cached device state after a transport / connect
@@ -235,18 +268,9 @@ class FollowPoseStream:
         )
 
     async def _maybe_reapply_wifi_ps(self) -> None:
-        """Retry the start-time WiFi PS apply if it failed.
-
-        Used by both _run() (initial seed success path) and _consume()
-        (in-stream seed retry path). If the start-time apply already
-        succeeded, this is a no-op; otherwise the stream mode is sent
-        again now that the device is reachable, and the apply_result /
-        previous fields are refreshed.
-        """
-        if (
-            isinstance(self._wifi_ps_apply_result, dict)
-            and self._wifi_ps_apply_result.get("ok")
-        ):
+        """Restore stream mode after a failed apply or session change."""
+        result = self._wifi_ps_apply_result
+        if not isinstance(result, dict) or result.get("ok"):
             return
         self._wifi_ps_apply_result = await reapply_wifi_power_save(
             self._gateway.esp32
@@ -266,13 +290,12 @@ class FollowPoseStream:
                     async with websockets.connect(self._cfg.url) as ws:
                         self._connect_state = "connected"
                         backoff = self._cfg.reconnect_initial_backoff_s
+                        self._sync_device_session()
                         if self._cfg.seed_from_device and not self._initial_pose_seeded:
-                            seeded_now = await self._seed_from_device()
-                            if seeded_now:
-                                # F4: device is reachable for the first time
-                                # in this stream; retry the WiFi PS apply if
-                                # it failed at start time.
+                            if await self._seed_from_device():
                                 await self._maybe_reapply_wifi_ps()
+                        else:
+                            await self._maybe_reapply_wifi_ps()
                         await self._consume(ws)
                 except asyncio.CancelledError:
                     raise
@@ -298,6 +321,7 @@ class FollowPoseStream:
             self._connect_state = "stopped"
 
     async def _seed_from_device(self) -> bool:
+        session_before = self._current_device_session_id()
         try:
             result, error = await self._gateway.esp32.call_tool(
                 "self.robot.get_head_angles",
@@ -335,6 +359,7 @@ class FollowPoseStream:
             round(_clamp(float(pitch), SERVO_PITCH_MIN, SERVO_PITCH_MAX))
         )
         self._initial_pose_seeded = True
+        self._device_session_id = session_before or self._current_device_session_id()
         return True
 
     @staticmethod
@@ -412,16 +437,11 @@ class FollowPoseStream:
             if _is_finite_number(ts):
                 self._last_frame_ts = int(ts)
 
-            if self._cfg.seed_from_device and not self._initial_pose_seeded:
-                seeded = await self._seed_from_device()
-                if not seeded:
+            self._sync_device_session()
+            needs_seed = self._cfg.seed_from_device and not self._initial_pose_seeded
+            if needs_seed:
+                if not await self._seed_from_device():
                     continue
-                # F3 fix: if the start-time WiFi PS apply failed (e.g.
-                # ESP32 was disconnected at start), retry it now that
-                # the device is reachable. Otherwise the ~800 ms DTIM
-                # send-jitter this tool exists to avoid would persist
-                # for the rest of the stream. F4 mirrors the same gate
-                # on the _run() initial-seed success path.
                 await self._maybe_reapply_wifi_ps()
 
             self._samples.append((float(yaw), float(pitch)))
@@ -432,6 +452,10 @@ class FollowPoseStream:
                 and now - self._last_sent_at < 1.0 / self._cfg.downsample_hz
             ):
                 continue
+
+            # Retry at the send rate, at most once per frame.
+            if not needs_seed:
+                await self._maybe_reapply_wifi_ps()
 
             avg_yaw = sum(sample[0] for sample in self._samples) / len(
                 self._samples
