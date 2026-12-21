@@ -73,7 +73,7 @@ from .audio_utils import (
     resample_pcm16_linear,
     wav_to_pcm16_mono,
 )
-from .base import TTSEngine
+from .base import TTSEngine, synthesis_deadline
 
 logger = logging.getLogger(__name__)
 
@@ -322,7 +322,10 @@ class FishAudioEngine(TTSEngine):
         if self._transport is not None:
             client_kwargs["transport"] = self._transport
 
-        async with httpx.AsyncClient(**client_kwargs) as client:
+        async with (
+            synthesis_deadline("Fish Audio", self._timeout_seconds),
+            httpx.AsyncClient(**client_kwargs) as client,
+        ):
             resp = await client.post(self.url, json=payload, headers=headers)
             if resp.status_code != 200:
                 raise RuntimeError(self._describe_error(resp))

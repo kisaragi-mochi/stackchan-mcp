@@ -38,7 +38,7 @@ from .audio_utils import (
     _decode_mp3_to_pcm16_mono,
     resample_pcm16_linear,
 )
-from .base import TTSEngine
+from .base import TTSEngine, synthesis_deadline
 
 logger = logging.getLogger(__name__)
 
@@ -146,7 +146,10 @@ class ElevenLabsEngine(TTSEngine):
         if self._transport is not None:
             client_kwargs["transport"] = self._transport
 
-        async with httpx.AsyncClient(**client_kwargs) as client:
+        async with (
+            synthesis_deadline("ElevenLabs", self._timeout_seconds),
+            httpx.AsyncClient(**client_kwargs) as client,
+        ):
             resp = await client.post(
                 f"https://api.elevenlabs.io/v1/text-to-speech/{voice_id}",
                 headers={"xi-api-key": api_key},

@@ -13,7 +13,10 @@ the registered engines (e.g. for ``get_status``) even when the optional
 
 from __future__ import annotations
 
+import asyncio
+import contextlib
 from abc import ABC, abstractmethod
+from collections.abc import AsyncIterator
 from typing import Any
 
 
@@ -51,6 +54,32 @@ class TTSEngine(ABC):
             The orchestrator handles Opus encoding and frame chunking
             before pushing to the device.
         """
+
+
+@contextlib.asynccontextmanager
+async def synthesis_deadline(engine_label: str, seconds: float) -> AsyncIterator[None]:
+    """Bound a whole synthesis call by an absolute deadline.
+
+    HTTP clients such as httpx apply their ``timeout`` per operation: the
+    read timeout bounds the wait for *each* chunk of a response, so a
+    server that keeps sending small pieces of data can hold a request
+    open indefinitely. Wrapping the HTTP exchange in this context manager
+    makes ``seconds`` an upper bound on the exchange as a whole.
+
+    On expiry the body is cancelled and a :class:`TimeoutError` naming
+    the engine is raised. A ``TimeoutError`` raised by the body itself
+    (not by this deadline) propagates unchanged.
+    """
+    deadline = asyncio.timeout(seconds)
+    try:
+        async with deadline:
+            yield
+    except TimeoutError as exc:
+        if not deadline.expired():
+            raise
+        raise TimeoutError(
+            f"{engine_label} synthesis did not finish within {seconds:g} s"
+        ) from exc
 
 
 class EngineRegistry:
