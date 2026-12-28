@@ -42,7 +42,7 @@ from .audio_utils import (
     _decode_mp3_to_pcm16_mono,
     resample_pcm16_linear,
 )
-from .base import TTSEngine
+from .base import TTSEngine, synthesis_deadline
 
 logger = logging.getLogger(__name__)
 
@@ -271,7 +271,10 @@ class IrodoriEngine(TTSEngine):
         if self._transport is not None:
             client_kwargs["transport"] = self._transport
 
-        async with httpx.AsyncClient(**client_kwargs) as client:
+        async with (
+            synthesis_deadline("Irodori", self._timeout_seconds),
+            httpx.AsyncClient(**client_kwargs) as client,
+        ):
             # 1. Request synthesis. A non-200 is an engine failure; the
             #    response body may carry a server-provided error message.
             synth_resp = await client.get(url, params=params)

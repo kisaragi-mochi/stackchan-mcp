@@ -30,6 +30,14 @@ documented-only.
 
 ## [Unreleased]
 
+### Gateway
+
+- The HTTP TTS engines (VOICEVOX, Irodori, ElevenLabs, Fish Audio) now treat
+  their timeout as a deadline for the whole synthesis call. Before, httpx
+  applied it to each read, so a server that kept sending small chunks could
+  hold `say` open indefinitely. On expiry the call fails with a
+  `TimeoutError` that names the engine. (#368)
+
 ## [0.21.0] - 2026-12-14
 
 ### Gateway

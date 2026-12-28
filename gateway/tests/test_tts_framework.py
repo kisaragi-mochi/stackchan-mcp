@@ -7,6 +7,8 @@ validation / error surface.
 
 from __future__ import annotations
 
+import asyncio
+
 import pytest
 
 from stackchan_mcp.tts import (
@@ -16,6 +18,7 @@ from stackchan_mcp.tts import (
     get_registry,
     synthesize_and_send,
 )
+from stackchan_mcp.tts.base import synthesis_deadline
 from stackchan_mcp.tts.orchestrator import (
     TTS_ENGINE_ENV_VAR,
     _resolve_default_engine,
@@ -248,3 +251,21 @@ async def test_omitted_voice_with_env_unset_uses_default_voice(monkeypatch):
         await synthesize_and_send({"text": "hello"}, registry=reg)
 
     assert DEFAULT_VOICE in str(exc_info.value)
+
+
+@pytest.mark.asyncio
+async def test_synthesis_deadline_names_engine_on_expiry():
+    """An expired deadline raises TimeoutError that says which engine stalled."""
+    with pytest.raises(TimeoutError, match=r"VOICEVOX synthesis did not finish within 0\.05 s"):
+        async with synthesis_deadline("VOICEVOX", 0.05):
+            await asyncio.sleep(5)
+
+
+@pytest.mark.asyncio
+async def test_synthesis_deadline_passes_through_inner_timeout_error():
+    """A TimeoutError raised by the body itself is not relabelled as expiry."""
+    inner = TimeoutError("engine-specific timeout")
+    with pytest.raises(TimeoutError) as exc_info:
+        async with synthesis_deadline("VOICEVOX", 5):
+            raise inner
+    assert exc_info.value is inner

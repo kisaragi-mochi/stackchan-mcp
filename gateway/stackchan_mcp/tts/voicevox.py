@@ -22,7 +22,7 @@ from .audio_utils import (
     resample_pcm16_linear,
     wav_to_pcm16_mono,
 )
-from .base import TTSEngine
+from .base import TTSEngine, synthesis_deadline
 
 logger = logging.getLogger(__name__)
 
@@ -152,7 +152,10 @@ class VoicevoxEngine(TTSEngine):
         client_kwargs: dict[str, Any] = {"timeout": self._timeout_seconds}
         if self._transport is not None:
             client_kwargs["transport"] = self._transport
-        async with httpx.AsyncClient(**client_kwargs) as client:
+        async with (
+            synthesis_deadline("VOICEVOX", self._timeout_seconds),
+            httpx.AsyncClient(**client_kwargs) as client,
+        ):
             # 1. Build an AudioQuery for the text.
             query_resp = await client.post(
                 f"{self._url}/audio_query",
