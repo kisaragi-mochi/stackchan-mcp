@@ -48,6 +48,28 @@ DEFAULT_EDGE_TTS_VOICE = "en-GB-SoniaNeural"
 DEFAULT_SUBPROCESS_TIMEOUT_SECONDS = 30.0
 
 
+async def _communicate_or_kill(
+    proc: asyncio.subprocess.Process, timeout: float
+) -> tuple[bytes, bytes]:
+    """Run ``proc.communicate()`` under ``timeout``, killing ``proc`` on exit.
+
+    ``asyncio.wait_for`` only cancels the awaiting coroutine; the child
+    process keeps running. If the wait times out or the caller is
+    cancelled, kill the child and reap it before re-raising so a hung
+    ``edge-tts`` or ``ffmpeg`` does not outlive the ``say`` call.
+    """
+    try:
+        return await asyncio.wait_for(proc.communicate(), timeout=timeout)
+    except (TimeoutError, asyncio.CancelledError):
+        if proc.returncode is None:
+            try:
+                proc.kill()
+            except ProcessLookupError:
+                pass
+            await proc.wait()
+        raise
+
+
 class EdgeTTSEngine(TTSEngine):
     """Synthesise text via the edge-tts CLI, return 16 kHz mono PCM.
 
@@ -120,9 +142,7 @@ class EdgeTTSEngine(TTSEngine):
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,
             )
-            _, stderr = await asyncio.wait_for(
-                proc.communicate(), timeout=self._timeout_seconds
-            )
+            _, stderr = await _communicate_or_kill(proc, self._timeout_seconds)
             if proc.returncode != 0:
                 raise RuntimeError(
                     f"edge-tts failed (code {proc.returncode}): "
@@ -137,8 +157,8 @@ class EdgeTTSEngine(TTSEngine):
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,
             )
-            _, ffmpeg_stderr = await asyncio.wait_for(
-                ffmpeg_proc.communicate(), timeout=self._timeout_seconds
+            _, ffmpeg_stderr = await _communicate_or_kill(
+                ffmpeg_proc, self._timeout_seconds
             )
             if ffmpeg_proc.returncode != 0:
                 raise RuntimeError(

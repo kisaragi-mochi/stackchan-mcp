@@ -30,6 +30,13 @@ documented-only.
 
 ## [Unreleased]
 
+### Gateway
+
+- The Edge TTS engine now kills and reaps its `edge-tts` or `ffmpeg`
+  subprocess when synthesis times out or the `say` call is cancelled.
+  Before, the timeout only stopped waiting, so a hung child kept running in
+  the background. (#318)
+
 ## [0.21.0] - 2026-12-14
 
 ### Gateway
