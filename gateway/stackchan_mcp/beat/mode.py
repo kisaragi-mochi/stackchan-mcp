@@ -13,6 +13,7 @@ import math
 import os
 import tempfile
 import threading
+import time
 from typing import Any
 import wave
 
@@ -108,6 +109,7 @@ class BeatModeConfig:
     motion_enabled: bool = True
     led_enabled: bool = True
     capture_seconds: float = CAPTURE_SECONDS_DEFAULT
+    meta_subscribe: bool = True
 
     def __post_init__(self) -> None:
         if not _is_finite_number(self.motion_intensity):
@@ -137,6 +139,8 @@ class BeatModeConfig:
             raise ValueError("blink_rate must be a number in 0.25..4")
         object.__setattr__(self, "blink_rate", float(self.blink_rate))
 
+        if not isinstance(self.meta_subscribe, bool):
+            raise ValueError("meta_subscribe must be a boolean")
         if not isinstance(self.motion_enabled, bool):
             raise ValueError("motion_enabled must be a boolean")
         if not isinstance(self.led_enabled, bool):
@@ -242,6 +246,7 @@ class BeatMode:
         self._frames_decoded = 0
         self._frames_dropped = 0
         self._decode_errors = 0
+        self._meta_published = 0
         self._motion_commands = 0
         self._led_commands = 0
         self._watchdog_attempts = 0
@@ -250,6 +255,11 @@ class BeatMode:
     @property
     def active(self) -> bool:
         return self._active
+
+    @property
+    def _channels_enabled(self) -> bool:
+        config = getattr(self._gateway.esp32, "notify_config", None)
+        return config is not None and config.channels_enabled
 
     async def start(self) -> dict[str, Any]:
         if self._active:
@@ -285,6 +295,10 @@ class BeatMode:
                 name="stackchan-beat-mode-motion-led",
             ),
         ]
+        if self._channels_enabled:
+            self._tasks.append(asyncio.create_task(
+                self._beat_meta_loop(), name="stackchan-beat-mode-meta"
+            ))
         if self._config.duration_sec is not None:
             self._tasks.append(
                 asyncio.create_task(
@@ -357,6 +371,7 @@ class BeatMode:
         blink_rate: float | None = None,
         motion_enabled: bool | None = None,
         led_enabled: bool | None = None,
+        meta_subscribe: bool | None = None,
     ) -> dict[str, Any]:
         updates: dict[str, Any] = {}
         if motion_intensity is not None:
@@ -371,6 +386,8 @@ class BeatMode:
             updates["motion_enabled"] = motion_enabled
         if led_enabled is not None:
             updates["led_enabled"] = led_enabled
+        if meta_subscribe is not None:
+            updates["meta_subscribe"] = meta_subscribe
         self._config = replace(self._config, **updates)
         if "sensitivity" in updates:
             self._tracker.set_min_onset_rms(self._config.min_onset_rms)
@@ -433,6 +450,11 @@ class BeatMode:
             "watchdog_attempts": self._watchdog_attempts,
             "last_error": self._last_error,
             "session_id": self._session_id,
+            "meta": {
+                "subscribe": self._config.meta_subscribe,
+                "channels_enabled": self._channels_enabled,
+                "published": self._meta_published,
+            },
             "motion": {
                 "enabled": self._config.motion_enabled,
                 "intensity": self._config.motion_intensity,
@@ -668,6 +690,37 @@ class BeatMode:
         reference = self._listen_watchdog_reference()
         return reference is None or now - reference >= LISTEN_RESTART_AFTER_S
 
+    async def _beat_meta_loop(self) -> None:
+        from ..stdio_server import CHANNEL_NOTIFICATION_METHOD, notify_stackchan_event
+
+        while not self._stop_event.is_set():
+            await self._sleep_or_stop(1.0)
+            if self._stop_event.is_set():
+                return
+            if not self._config.meta_subscribe:
+                continue
+            status = self.status()
+            if not status["meta"]["channels_enabled"]:
+                continue
+            bpm = status["bpm"]
+            summary = "no stable BPM yet" if bpm is None else f"{bpm:.1f} BPM"
+            meta = {
+                key: "" if status[key] is None else str(status[key])
+                for key in ("bpm", "confidence", "last_beat_age_ms", "onsets", "session_id")
+            }
+            meta.update(
+                event_type="beat_meta",
+                action="beat_meta",
+                capture_healthy=str(status["capture_healthy"]).lower(),
+                ts=str(int(self._now() * 1000)),
+                ts_unix=str(time.time()),
+            )
+            await notify_stackchan_event(CHANNEL_NOTIFICATION_METHOD, {
+                "content": f"beat metadata: {summary}, confidence {status['confidence']:.2f}",
+                "meta": meta,
+            })
+            self._meta_published += 1
+
     async def _motion_led_loop(self) -> None:
         loop = asyncio.get_running_loop()
         next_motion_at = loop.time()
@@ -833,6 +886,7 @@ async def start_beat_mode(gateway: Any, config: BeatModeConfig) -> dict[str, Any
                 sensitivity=config.sensitivity,
                 motion_enabled=config.motion_enabled,
                 led_enabled=config.led_enabled,
+                meta_subscribe=config.meta_subscribe,
             )
             return _mode.status()
 
@@ -864,6 +918,7 @@ async def update_beat_mode(
     blink_rate: float | None = None,
     motion_enabled: bool | None = None,
     led_enabled: bool | None = None,
+    meta_subscribe: bool | None = None,
 ) -> dict[str, Any]:
     async with _get_mode_lock():
         if _mode is None or not _mode.active:
@@ -875,6 +930,7 @@ async def update_beat_mode(
             blink_rate=blink_rate,
             motion_enabled=motion_enabled,
             led_enabled=led_enabled,
+            meta_subscribe=meta_subscribe,
         )
 
 

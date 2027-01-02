@@ -1990,6 +1990,8 @@ async def test_list_tools_includes_beat_mode_tools():
         assert name in tools
 
     start_schema = tools["beat_mode_start"].inputSchema
+    assert start_schema["properties"]["meta_subscribe"]["default"] is True
+    assert start_schema["properties"]["meta_subscribe"]["type"] == "boolean"
     assert start_schema["properties"]["motion_intensity"]["maximum"] == 1
     assert start_schema["properties"]["sensitivity"]["default"] == 0.5
     assert start_schema["properties"]["sensitivity"]["maximum"] == 1
@@ -2002,6 +2004,7 @@ async def test_list_tools_includes_beat_mode_tools():
     update_schema = tools["beat_mode_update"].inputSchema
     assert update_schema["properties"]["sensitivity"]["minimum"] == 0
     assert update_schema["properties"]["blink_rate"]["minimum"] == 0.25
+    assert update_schema["properties"]["meta_subscribe"]["type"] == "boolean"
     assert update_schema["properties"]["motion_enabled"]["type"] == "boolean"
     assert "persists on disk" in tools["beat_clip_save"].description
     assert "caller is responsible" in tools["beat_clip_save"].description
@@ -2041,6 +2044,7 @@ async def test_beat_mode_start_arguments_propagate(monkeypatch):
                     "sensitivity": 0.25,
                     "color": [10, 20, 30],
                     "duration_sec": 12,
+                    "meta_subscribe": False,
                 },
             },
         )
@@ -2052,6 +2056,7 @@ async def test_beat_mode_start_arguments_propagate(monkeypatch):
     assert captured["cfg"].sensitivity == 0.25
     assert captured["cfg"].color == (10, 20, 30)
     assert captured["cfg"].duration_sec == 12
+    assert captured["cfg"].meta_subscribe is False
 
 
 @pytest.mark.asyncio
@@ -2297,3 +2302,16 @@ async def test_exempt_tools_are_real_tool_names():
     )
     names = {tool.name for tool in result.root.tools}
     assert DEVICE_ID_EXEMPT_TOOLS <= names
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("tool", ["beat_mode_start", "beat_mode_update"])
+async def test_beat_mode_rejects_non_boolean_subscription(tool):
+    server = create_server()
+    result = await server.request_handlers[CallToolRequest](
+        CallToolRequest(
+            method="tools/call",
+            params={"name": tool, "arguments": {"meta_subscribe": "false"}},
+        )
+    )
+    assert "Input validation error" in result.root.content[0].text

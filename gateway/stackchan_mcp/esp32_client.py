@@ -586,6 +586,10 @@ class ESP32Manager:
         # ESP32Connection instances carry their own locks.
         self._tool_lane_locks = _make_tool_lane_locks()
 
+    @property
+    def notify_config(self) -> NotifyConfig:
+        return self._notify_config
+
     def set_notify_config(self, notify_config: NotifyConfig) -> None:
         """Replace the startup notification config used for future events."""
         self._notify_config = notify_config

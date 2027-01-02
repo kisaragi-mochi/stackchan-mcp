@@ -30,6 +30,10 @@ documented-only.
 
 ## [Unreleased]
 
+### Gateway
+
+- Beat mode sends BPM and capture metadata over Channels once per second when Channels is enabled. Toggle the feed with `meta_subscribe` at startup or during capture.
+
 ## [0.21.0] - 2026-12-14
 
 ### Gateway
