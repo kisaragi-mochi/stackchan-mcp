@@ -8,6 +8,7 @@ import wave
 import pytest
 import pytest_asyncio
 
+from stackchan_mcp import stdio_server
 from stackchan_mcp.audio_stream import (
     handle_audio_frame,
     is_recording,
@@ -26,6 +27,7 @@ from stackchan_mcp.stt.audio_utils import DEVICE_SAMPLE_RATE
 
 class _FakeESP32:
     def __init__(self) -> None:
+        self.notify_config = SimpleNamespace(channels_enabled=False)
         self.device_connected = True
         self.connection = SimpleNamespace(
             protocol_version=1,
@@ -465,3 +467,68 @@ def test_config_validation_rejects_invalid_values() -> None:
         BeatModeConfig(color=(256, 0, 0))
     with pytest.raises(ValueError, match="blink_rate"):
         BeatModeConfig(blink_rate=0.1)
+
+
+@pytest.mark.asyncio
+async def test_beat_metadata_channels_subscription(fake_decode, monkeypatch):
+    gateway = _FakeGateway()
+    gateway.esp32.notify_config.channels_enabled = True
+    events = asyncio.Queue()
+
+    async def notify(method, params):
+        await events.put((method, params))
+
+    monkeypatch.setattr(stdio_server, "notify_stackchan_event", notify)
+    await beat_mode.start_beat_mode(gateway, BeatModeConfig())
+    method, first = await asyncio.wait_for(events.get(), 3)
+    assert method == "notifications/claude/channel"
+    assert "no stable BPM yet" in first["content"]
+    assert first["meta"]["bpm"] == first["meta"]["last_beat_age_ms"] == ""
+
+    # One 20 ms click followed by 480 ms of silence per beat.
+    for _ in range(4):
+        await handle_audio_frame(b"\xff\x3f" * 320, session_id="beat-session")
+        await asyncio.sleep(0.02)
+        await handle_audio_frame(bytes(15360), session_id="beat-session")
+        await asyncio.sleep(0.48)
+
+    async with asyncio.timeout(3):
+        while True:
+            _, params = await events.get()
+            if params["meta"]["bpm"]:
+                break
+    meta = params["meta"]
+    assert meta.keys() == {
+        "event_type", "action", "bpm", "confidence", "last_beat_age_ms",
+        "onsets", "capture_healthy", "ts", "ts_unix", "session_id",
+    }
+    assert all(isinstance(value, str) for value in meta.values())
+    assert meta["event_type"] == meta["action"] == "beat_meta"
+    assert meta["session_id"] == "beat-session"
+    assert float(meta["bpm"]) == pytest.approx(120, abs=4)
+    assert "BPM" in params["content"]
+
+    status = await beat_mode.update_beat_mode(meta_subscribe=False)
+    assert status["meta"]["subscribe"] is False
+    assert status["meta"]["published"] >= 2
+    await asyncio.sleep(1.1)
+    assert beat_mode.get_beat_mode_snapshot()["meta"] == status["meta"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("channels", "subscribe"), [(False, True), (True, False)])
+async def test_disabled_beat_metadata_is_quiet(fake_decode, monkeypatch, channels, subscribe):
+    gateway = _FakeGateway()
+    gateway.esp32.notify_config.channels_enabled = channels
+    events = []
+
+    async def notify(method, params):
+        events.append(params)
+
+    monkeypatch.setattr(stdio_server, "notify_stackchan_event", notify)
+    await beat_mode.start_beat_mode(gateway, BeatModeConfig(meta_subscribe=subscribe))
+    await asyncio.sleep(1.1)
+    assert events == []
+    assert beat_mode.get_beat_mode_snapshot()["meta"] == {
+        "subscribe": subscribe, "published": 0, "channels_enabled": channels,
+    }

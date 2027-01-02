@@ -57,7 +57,8 @@ STACKCHAN_CHANNEL_INSTRUCTIONS = (
     'Stack-chan physical events arrive as Channels notifications under '
     '<channel source="plugin:stackchanmcp:stackchanmcp" action="..." '
     'subtype="..." duration_ms="...">. React naturally using existing '
-    'tools (set_avatar, say, set_mouth, set_leds, move_head).'
+    'tools (set_avatar, say, set_mouth, set_leds, move_head). During beat mode, '
+    'action="beat_meta" reports BPM and confidence once per second when subscribed.'
 )
 STACKCHAN_JSONL_INSTRUCTIONS = (
     "Stack-chan physical events are persisted to the JSONL log; host "
@@ -759,6 +760,7 @@ async def _handle_beat_mode_start(
             sensitivity=float(sensitivity),
             color=color,
             duration_sec=duration_sec,
+            meta_subscribe=arguments.get("meta_subscribe", True),
         )
         status = await start_beat_mode(gateway, cfg)
     except (ValueError, RuntimeError) as exc:
@@ -804,7 +806,7 @@ async def _handle_beat_mode_update(arguments: dict[str, Any]) -> list[TextConten
             return _beat_error("blink_rate must be a number in 0.25..4")
         updates["blink_rate"] = float(value)
 
-    for name in ("motion_enabled", "led_enabled"):
+    for name in ("motion_enabled", "led_enabled", "meta_subscribe"):
         if name in arguments:
             value = arguments[name]
             if not isinstance(value, bool):
@@ -2801,6 +2803,11 @@ def create_server(notify_config: NotifyConfig | None = None) -> StackChanServer:
                 inputSchema={
                     "type": "object",
                     "properties": {
+                        "meta_subscribe": {
+                            "type": "boolean",
+                            "default": True,
+                            "description": "Send beat metadata every second when Channels is enabled.",
+                        },
                         "motion_intensity": {
                             "type": "number",
                             "default": 0.5,
@@ -2862,7 +2869,7 @@ def create_server(notify_config: NotifyConfig | None = None) -> StackChanServer:
                 description=(
                     "Update beat mode VJ parameters without restarting capture: "
                     "motion intensity, onset sensitivity, base-ring flash color, "
-                    "blink-rate multiplier, and motion/LED enable toggles."
+                    "blink-rate multiplier, motion/LED toggles, and Channels subscription."
                 ),
                 inputSchema={
                     "type": "object",
@@ -2902,6 +2909,7 @@ def create_server(notify_config: NotifyConfig | None = None) -> StackChanServer:
                                 "detected beat period."
                             ),
                         },
+                        "meta_subscribe": {"type": "boolean"},
                         "motion_enabled": {"type": "boolean"},
                         "led_enabled": {"type": "boolean"},
                     },
@@ -2914,8 +2922,7 @@ def create_server(notify_config: NotifyConfig | None = None) -> StackChanServer:
                     "confidence, last beat/audio monotonic timestamps, capture "
                     "health, rolling-buffer duration, counters, current "
                     "motion/LED parameters, and the active sensitivity with "
-                    "its effective min_onset_rms floor. This is a polling "
-                    "snapshot; beat mode does not push notifications."
+                    "its effective min_onset_rms floor. Poll on demand."
                 ),
                 inputSchema={"type": "object", "properties": {}},
             ),
